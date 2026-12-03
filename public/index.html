@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Secure Connect Chat</title>
+  <style>
+    :root { --bg:#0f1115; --panel:#181b22; --line:#2a2f3a; --text:#e6e8ee; --muted:#8b93a7; --accent:#7c5cff; --ok:#3ecf8e; }
+    * { box-sizing: border-box; }
+    body { margin:0; font:15px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--text); display:flex; justify-content:center; padding:24px 16px; }
+    .card { width:100%; max-width:640px; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:20px; }
+    h1 { font-size:20px; margin:0 0 4px; } p.sub { color:var(--muted); margin:0 0 16px; font-size:13px; }
+    input, button { font:inherit; padding:9px 12px; border-radius:8px; border:1px solid var(--line); background:#0f1115; color:var(--text); }
+    button { background:var(--accent); border-color:var(--accent); cursor:pointer; font-weight:600; }
+    button.ghost { background:transparent; color:var(--text); }
+    .row { display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap; } .row input { flex:1; min-width:140px; }
+    #log { height:320px; overflow-y:auto; border:1px solid var(--line); border-radius:8px; padding:10px; background:#0b0d11; font-family:ui-monospace, monospace; font-size:13px; }
+    .sys { color:var(--muted); } .me b { color:var(--ok); } b { color:#7fb4ff; }
+    #status { font-size:12px; color:var(--muted); margin:8px 0; }
+    .hidden { display:none; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Secure Connect — Real-Time Chat</h1>
+    <p class="sub">Log in with an account created via <code>POST /api/auth/signup</code>. The socket only connects with a valid JWT.</p>
+
+    <div id="loginBox">
+      <div class="row"><input id="email" type="email" placeholder="email" /><input id="password" type="password" placeholder="password" /></div>
+      <div class="row"><button id="loginBtn">Log in &amp; connect</button></div>
+    </div>
+
+    <div id="chatBox" class="hidden">
+      <div class="row"><input id="room" value="general" placeholder="room" /><button class="ghost" id="joinBtn">Join room</button></div>
+      <div id="log"></div>
+      <div id="status"></div>
+      <form class="row" id="sendForm"><input id="msg" autocomplete="off" placeholder="Type a message…" /><button>Send</button></form>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let socket, me;
+
+    const add = (html, cls = '') => {
+      const div = document.createElement('div');
+      div.className = cls; div.innerHTML = html;
+      $('log').appendChild(div); $('log').scrollTop = $('log').scrollHeight;
+    };
+    const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+
+    $('loginBtn').onclick = async () => {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: $('email').value, password: $('password').value }),
+      });
+      const data = await res.json();
+      if (!res.ok) return alert(data.message);
+      const meRes = await fetch('/api/auth/me', { headers: { Authorization: 'Bearer ' + data.token } });
+      me = (await meRes.json()).user.username;
+      connect(data.token);
+    };
+
+    function connect(token) {
+      socket = io({ auth: { token } });
+      socket.on('connect', () => { $('loginBox').classList.add('hidden'); $('chatBox').classList.remove('hidden'); $('status').textContent = 'Connected as ' + me; });
+      socket.on('connect_error', (err) => alert('Socket error: ' + err.message));
+      socket.on('system', (text) => add(esc(text), 'sys'));
+      socket.on('chatMessage', (m) => add(`<b>${esc(m.username)}</b>: ${esc(m.text)}`, m.username === me ? 'me' : ''));
+      let t; socket.on('typing', (u) => { $('status').textContent = u + ' is typing…'; clearTimeout(t); t = setTimeout(() => $('status').textContent = 'Connected as ' + me, 1200); });
+    }
+
+    $('sendForm').onsubmit = (e) => {
+      e.preventDefault();
+      const text = $('msg').value.trim();
+      if (text) socket.emit('chatMessage', text);
+      $('msg').value = '';
+    };
+    $('msg').oninput = () => socket && socket.emit('typing');
+    $('joinBtn').onclick = () => { $('log').innerHTML = ''; socket.emit('joinRoom', $('room').value); };
+  </script>
+</body>
+</html>
